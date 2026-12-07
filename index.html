@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RideBid Live Trip</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root { --bg:#EEF0FF; --card:#FFFFFF; --ink:#23224F; --muted:#6A6A98; --accent:#5B63F0; --ok:#1E9E5A; --bad:#C0392B; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  #map { position: fixed; inset: 0; }
+  .card { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 1000; background: var(--card); border-radius: 18px; padding: 14px 16px; box-shadow: 0 8px 28px rgba(35,34,79,.25); max-width: 520px; margin: 0 auto; }
+  .brand { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+  h1 { font-size: 18px; margin: 4px 0 2px; }
+  .route { font-size: 14px; color: var(--muted); margin: 0 0 8px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .status { font-size: 14px; font-weight: 600; }
+  .status.live { color: var(--ok); } .status.off { color: var(--bad); }
+  a.btn { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; padding: 9px 14px; border-radius: 12px; font-weight: 600; font-size: 14px; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .dot { width: 18px; height: 18px; border-radius: 50%; background: var(--accent); border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(91,99,240,.28); }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="card">
+  <div class="brand">RideBid live trip</div>
+  <h1 id="who">Loading...</h1>
+  <p class="route" id="route"></p>
+  <div class="row">
+    <span class="status" id="status">Connecting...</span>
+    <a class="btn" id="gm" href="#" target="_blank" rel="noopener" hidden>Open in Google Maps</a>
+  </div>
+  <div class="note">This page updates by itself. If it says sharing has ended, the trip is over or the person stopped sharing. In an emergency call 112.</div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+  var URL_BASE = 'https://xpwynrdykpkdluztqevo.supabase.co';
+  var KEY = 'sb_publishable_HsfsDER9kqFc0OTHYW1P8Q_-8WExnMh';
+  var token = new URLSearchParams(location.search).get('k');
+  var map = L.map('map', { zoomControl: true }).setView([17.4, 78.5], 6);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+  var marker = null, trail = [], line = L.polyline([], { color: '#5B63F0', weight: 4, opacity: 0.7 }).addTo(map);
+  var first = true;
+  var el = function (id) { return document.getElementById(id); };
+
+  function ago(iso) {
+    var s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+    if (s < 60) return s + ' seconds ago';
+    var m = Math.round(s / 60);
+    if (m < 60) return m + ' min ago';
+    return Math.round(m / 60) + ' h ago';
+  }
+
+  function show(d) {
+    if (!d) { el('who').textContent = 'Link not found'; el('status').textContent = 'This link is not valid.'; el('status').className = 'status off'; return; }
+    el('who').textContent = (d.name ? d.name : 'Someone') + ' is travelling';
+    el('route').textContent = d.route || '';
+    if (d.lat == null) { el('status').textContent = 'Waiting for the first location...'; el('status').className = 'status'; return; }
+    var p = [d.lat, d.lng];
+    if (!marker) marker = L.marker(p, { icon: L.divIcon({ className: '', html: '<div class="dot"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(map);
+    else marker.setLatLng(p);
+    var last = trail[trail.length - 1];
+    if (!last || last[0] !== p[0] || last[1] !== p[1]) { trail.push(p); line.setLatLngs(trail); }
+    if (first) { map.setView(p, 15); first = false; } else if (!map.getBounds().contains(p)) { map.panTo(p); }
+    el('gm').href = 'https://www.google.com/maps?q=' + d.lat + ',' + d.lng;
+    el('gm').hidden = false;
+    if (d.active) { el('status').textContent = 'Live. Updated ' + ago(d.updated_at); el('status').className = 'status live'; }
+    else { el('status').textContent = 'Sharing has ended. Last seen ' + ago(d.updated_at); el('status').className = 'status off'; }
+  }
+
+  function poll() {
+    if (!token) { show(null); return; }
+    fetch(URL_BASE + '/rest/v1/rpc/get_live_track', {
+      method: 'POST',
+      headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_token: token })
+    }).then(function (r) { return r.json(); }).then(function (rows) {
+      show(Array.isArray(rows) && rows.length ? rows[0] : null);
+    }).catch(function () { el('status').textContent = 'Connection problem. Retrying...'; });
+  }
+  poll();
+  setInterval(poll, 6000);
+</script>
+</body>
+</html>
